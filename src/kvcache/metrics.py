@@ -66,7 +66,10 @@ def build(res: SIM.SimResult, wl: Any, cfg: dict[str, Any]) -> dict[str, Any]:
     page_bytes = _page_bytes(cfg)
 
     wall_s = max(1e-9, res.wall_ms / 1000.0)
-    span_ms = float(wl.summarize()["arrival_span_ms"])
+    #: ⚠️ 直接问 `wl` 要「到达跨度」，不调 `summarize()`。后者会重算
+    #: 整条流的分类统计 / 去重上界 / 滑动窗口 —— 160 格各一份，
+    #: 而这里只需要一个数。
+    span_ms = float(wl.arrival_span_ms())
     span_s = max(1e-9, span_ms / 1000.0)
 
     n_req = len(rows)

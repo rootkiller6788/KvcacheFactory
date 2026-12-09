@@ -205,7 +205,7 @@ class Workload:
                 sum((v - mean) ** 2 for v in vals) / len(vals))
 
         mean_pages = _frac(total_blocks, n_req)
-        span = reqs[-1].arrival_ms - reqs[0].arrival_ms if n_req > 1 else 0.0
+        span = self.arrival_span_ms()
         page_vals = [r.total_blocks for r in reqs]
 
         # ---- 压力锚点的**实测**后果（只有给了并发数才算） ----
@@ -274,6 +274,19 @@ class Workload:
             "stream_fingerprint": self.stream_fingerprint(),
             **wref,
         }
+
+    def arrival_span_ms(self) -> float:
+        """首个到达 → 最后一个到达的跨度（毫秒）。空/单请求流返回 0。
+
+        ⚠️ 单独开这个方法是为了 `metrics.build`：它每一格都要这个数，
+        而此前它调的是 `summarize()` —— 那会把整条流的分类统计、
+        去重上界、滑动窗口全部重算一遍（160 格 × 一次）。
+        「一格只需要一个数」不该用「算全部读数」来取。
+        """
+        reqs = self.requests
+        if len(reqs) < 2:
+            return 0.0
+        return reqs[-1].arrival_ms - reqs[0].arrival_ms
 
     def page_quantiles(self) -> dict[str, int]:
         """每请求页数的分位数 —— **压力轴的原点就是从这来的**。"""
