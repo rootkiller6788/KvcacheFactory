@@ -34,21 +34,16 @@
 from __future__ import annotations
 
 import argparse
-import json
 import sys
-from pathlib import Path
 from typing import Any
 
-from . import acceptance as ACC
+#: ⚠️ 顶层**只** import `config`（包 `__init__` 本来就会加载它）。
+#: 其余模块按子命令**惰性** import：`--help` 与 `list` 这类命令不需要
+#: 把 simulate / invariants / pipeline 整条依赖链拉起来。
+#: 这不是理论优化 —— 对抗用例会对每个只读子命令各起一个进程，
+#: 顶层 import 越重，这些进程的启动成本越高。
+#: `config.MECHANISMS` 等常量仍在顶层可见（`from . import config as C`）。
 from . import config as C
-from . import emit
-from . import expectations as EXP
-from . import invariants as INV
-from . import metrics as MET
-from . import pipeline as PIPE
-from . import schema as S
-from . import simulate as SIM
-from . import workload as WL
 
 READONLY = "[只读]"
 WRITABLE = "[写盘]"
@@ -82,6 +77,8 @@ def _print_table(headers: list[str], rows: list[list[Any]]) -> None:
 
 
 def _load(name: str) -> Any:
+    from . import emit, pipeline as PIPE
+
     path = PIPE.ARTIFACTS[name]
     try:
         return emit.read_json(path)
@@ -96,6 +93,8 @@ def _load(name: str) -> Any:
 
 
 def cmd_run(args: argparse.Namespace) -> int:
+    from . import pipeline as PIPE
+
     out = PIPE.run()
     acc, exp, inv = out["acceptance"], out["expectations"], out["invariants"]
     print(f"矩阵 {out['n_cells']} 格，模拟 {out['n_simulations']} 次，"
@@ -263,6 +262,11 @@ def cmd_explain(args: argparse.Namespace) -> int:
     之外的任何东西，也不读内存里的对象。如果它偷偷读了当前配置，
     「产物可以独立复算」就只是句口号。
     """
+    from . import metrics as MET
+    from . import schema as S
+    from . import simulate as SIM
+    from . import workload as WL
+
     m = _load("matrix")
     cfg = _load("config")
     wl = WL.generate(cfg)
@@ -309,6 +313,11 @@ def cmd_list(args: argparse.Namespace) -> int:
 
 def cmd_check(args: argparse.Namespace) -> int:
     """重跑门槛 + 期望 + 对抗用例。**不写盘**（只读 `out/`）。"""
+    from . import acceptance as ACC
+    from . import expectations as EXP
+    from . import invariants as INV
+    from . import workload as WL
+
     cfg = _load("config")
     wl = WL.generate(cfg)
     wlsum = wl.summarize(int(cfg["engine"]["concurrency"]))
