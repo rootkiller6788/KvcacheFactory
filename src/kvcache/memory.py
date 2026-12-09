@@ -72,14 +72,21 @@ class PageArena:
     而那张表正是换出/换入时最容易忘记同步的东西。
     """
 
-    __slots__ = ("device", "base", "capacity", "_occ", "_used", "peak", "n_alloc", "n_free")
+    __slots__ = ("device", "base", "capacity", "_occ", "_used_count", "peak",
+                 "n_alloc", "n_free")
 
     def __init__(self, device: str, base: int, capacity: int) -> None:
         self.device = device
         self.base = int(base)
         self.capacity = max(0, int(capacity))
         self._occ = bytearray(self.capacity)
-        self._used: set[int] = set()
+        #: ⚠️ 只记**计数**，不再维护 pid 集合。位图 `_occ` 已经是
+        #: 「哪一页在用」的唯一真源；再存一份集合等于每次分配/释放
+        #: 多两次哈希表操作，而 `used` / `free` 只需要一个整数。
+        #: 需要逐页遍历的只有选牺牲品（`policies` 的朴素扫描与 `opt`），
+        #: 它们直接扫位图 —— 容量只有几百，扫一遍是 C 速度的
+        #: `enumerate(bytearray)`，比维护一份集合便宜。
+        self._used_count = 0
         self.peak = 0
         self.n_alloc = 0
         self.n_free = 0
@@ -88,25 +95,25 @@ class PageArena:
 
     @property
     def used(self) -> int:
-        return len(self._used)
+        return self._used_count
 
     @property
     def free(self) -> int:
-        return self.capacity - len(self._used)
+        return self.capacity - self._used_count
 
     @property
     def pids(self) -> set[int]:
-        return set(self._used)
+        return {self.base + i for i, b in enumerate(self._occ) if b}
 
     def iter_pids(self):
-        """**不复制**地迭代在用页号。
+        """迭代在用页号（**按页号升序**）。
 
-        ⚠️ 集合的迭代顺序在同一个进程里是稳定的，但**跨进程不保证**。
-        所以所有依赖它的选择器都必须有一个「页号」作为末级平局键 ——
-        否则同一份配置两次运行会淘汰不同的页，产物不同，而差异看起来
-        像噪声。`policies` 里的三个选择器都遵守这条。
+        ⚠️ 顺序从「集合迭代顺序」改成「页号升序」是刻意的：集合顺序在
+        同一个进程里稳定、**跨进程不保证**；升序是写死的。所有选择器
+        本来就有「页号」作为末级平局键，所以选出的牺牲品不变 ——
+        但这个生成器现在本身就是确定性的，少了一条隐含约定。
         """
-        return iter(self._used)
+        return (self.base + i for i, b in enumerate(self._occ) if b)
 
     def is_used(self, pid: int) -> bool:
         i = pid - self.base
@@ -115,12 +122,12 @@ class PageArena:
     def _mark(self, i: int, v: int) -> None:
         self._occ[i] = v
         if v:
-            self._used.add(self.base + i)
+            self._used_count += 1
             self.n_alloc += 1
-            if len(self._used) > self.peak:
-                self.peak = len(self._used)
+            if self._used_count > self.peak:
+                self.peak = self._used_count
         else:
-            self._used.discard(self.base + i)
+            self._used_count -= 1
             self.n_free += 1
 
     # ---- 分配 ----

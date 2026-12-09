@@ -102,7 +102,8 @@ class _LeakyArena(MEM.PageArena):
         if not (0 <= i < self.capacity) or self._occ[i] == 0:
             return False
         self._occ[i] = 0
-        self._used.discard(pid)
+        #: 与 `PageArena._mark(0)` 的差别只有「忘了记 `n_free`」这一项。
+        self._used_count -= 1
         return True
 
 
