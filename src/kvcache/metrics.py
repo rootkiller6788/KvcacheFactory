@@ -27,11 +27,16 @@ from . import schema as S
 from . import simulate as SIM
 
 
-def _pct(values: list[float], p: float) -> float:
-    """分位数（线性插值，`numpy` 的默认口径）。空表返回 0。"""
-    if not values:
+def _pct_sorted(xs: list[float], p: float) -> float:
+    """分位数（线性插值，`numpy` 的默认口径）。`xs` **必须已升序**。
+
+    ⚠️ 单独拆出来是因为 `build` 同一格要算 p50/p95/p99 三个分位数：
+    每个都调一次 `_pct` 会对同一张表排序三次；而一格里的完成数有几百，
+    160 格 × 3 次排序是纯浪费。分成「排一次 + 查三次」，
+    插值公式与 `_pct` 逐字相同（所以读数逐位一致）。
+    """
+    if not xs:
         return 0.0
-    xs = sorted(values)
     if len(xs) == 1:
         return float(xs[0])
     pos = p * (len(xs) - 1)
@@ -41,12 +46,18 @@ def _pct(values: list[float], p: float) -> float:
     return float(xs[lo] * (1.0 - frac) + xs[hi] * frac)
 
 
+def _pct(values: list[float], p: float) -> float:
+    """分位数（线性插值）。空表返回 0。单次查询版本，内部排序。"""
+    return _pct_sorted(sorted(values), p)
+
+
 def build(res: SIM.SimResult, wl: Any, cfg: dict[str, Any]) -> dict[str, Any]:
     """把一次模拟收成一张扁平表。"""
     rows = res.rows
     done = [r for r in rows if r["status"] == "completed"]
     rej = [r for r in rows if r["status"] == "rejected"]
     lat = [float(r["latency_ms"]) for r in done]
+    lat_sorted = sorted(lat)
     ttft = [float(r["ttft_ms"]) for r in done if r["ttft_ms"] is not None]
     wait = [float(r["wait_ms"]) for r in done]
 
@@ -108,9 +119,9 @@ def build(res: SIM.SimResult, wl: Any, cfg: dict[str, Any]) -> dict[str, Any]:
         "rejected_too_large": res.reject_reasons.get(SIM.REJECT_TOO_LARGE, 0),
         # ---- 时延 ----
         "latency_mean_ms": _mean(lat),
-        "latency_p50_ms": _pct(lat, 0.50),
-        "latency_p95_ms": _pct(lat, 0.95),
-        "latency_p99_ms": _pct(lat, 0.99),
+        "latency_p50_ms": _pct_sorted(lat_sorted, 0.50),
+        "latency_p95_ms": _pct_sorted(lat_sorted, 0.95),
+        "latency_p99_ms": _pct_sorted(lat_sorted, 0.99),
         "ttft_mean_ms": _mean(ttft),
         "ttft_p95_ms": _pct(ttft, 0.95),
         "wait_mean_ms": _mean(wait),
