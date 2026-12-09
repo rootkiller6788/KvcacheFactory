@@ -1,0 +1,94 @@
+{
+  "ablation": {
+    "evict_policy": "lru",
+    "policy_pressure_factors": [
+      1.0,
+      2.0,
+      4.0
+    ]
+  },
+  "acceptance": {
+    "max_capacity_violations": 0,
+    "max_cells_with_failed_checks": 0,
+    "max_injected_frac_error": 0.1,
+    "max_refcount_violations": 0,
+    "max_stream_fingerprints": 1,
+    "max_unaccounted_requests": 0,
+    "min_distinct_metric_vectors": 20,
+    "min_matrix_cells": 160,
+    "min_mechanisms_with_effect": 4,
+    "min_opt_gap_blocks": 1,
+    "min_preemptions": 1,
+    "min_prefix_hit_gain": 0.15,
+    "min_pressure_levels_binding": 3,
+    "min_restores": 1,
+    "min_roundtrip_exact_frac": 1.0,
+    "min_sharing_saving_frac": 0.1,
+    "min_thrash_levels": 1
+  },
+  "deployment": {
+    "hardware": "rtx4060-8g",
+    "model": "dense-1b",
+    "vram_limit_mb": null
+  },
+  "engine": {
+    "concurrency": 8
+  },
+  "memory": {
+    "cpu_pool_pages": 4096,
+    "cpu_residency_ms": 60000.0,
+    "offload_cost_mult": 4.0,
+    "page_tokens": 16,
+    "restore_cost_mult": 6.0
+  },
+  "paths": {
+    "hardware_dir": "data/hardware",
+    "models_dir": "data/models",
+    "out_dir": "out"
+  },
+  "pressure": {
+    "factors": [
+      1.0,
+      1.4,
+      2.0,
+      3.0,
+      4.0
+    ],
+    "max_wait_ms": 3000.0,
+    "w_ref_quantile": 0.9
+  },
+  "seed": 20261003,
+  "sim": {
+    "admission_ms": 0.2,
+    "decode_ms_per_token": 4.0,
+    "max_preemptions_per_seq": 8,
+    "max_steps": 300000,
+    "prefill_ms_per_token": 0.35,
+    "transfer_setup_ms": 0.15
+  },
+  "workload": {
+    "arrival_rate": 6.0,
+    "beam_group_frac": 0.25,
+    "beam_width": {
+      "max": 4,
+      "min": 2
+    },
+    "n_requests": 600,
+    "output_len": {
+      "max": 192,
+      "min": 8,
+      "mu": 3.9,
+      "sigma": 0.5
+    },
+    "prefix_groups": 6,
+    "prompt_len": {
+      "max": 2048,
+      "min": 32,
+      "mu": 5.8,
+      "sigma": 0.6
+    },
+    "shared_prefix_frac": 0.6,
+    "shared_prefix_tokens": 256,
+    "warmup_frac": 0.15
+  }
+}

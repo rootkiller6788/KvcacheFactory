@@ -1,0 +1,14 @@
+{
+  "name": "a100-40g",
+  "kind": "gpu",
+  "vram_mb": 40960,
+  "peak_flops_tf": 312.0,
+  "mem_bandwidth_gbps": 1555.0,
+  "pcie_bandwidth_gbps": 32.0,
+  "launch_overhead_us": 5.0,
+  "gpu_eff": 0.78,
+  "kv_util": 0.95,
+  "framework_bytes": 380000000,
+  "activation_bytes_per_req": 2400000,
+  "note": "对照组：把显存约束放大 5 倍，用来检验「约束阶梯」是否真的在动 —— 如果换硬件后前沿一模一样，说明约束根本没 binding。pcie_bandwidth_gbps 是主机↔设备链路（PCIe 4.0 x16 ≈ 32 GB/s），与 mem_bandwidth_gbps（HBM 1555 GB/s）是两个不同的量：换出/换入走的是前者。"
+}

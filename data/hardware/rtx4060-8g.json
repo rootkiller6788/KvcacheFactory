@@ -1,0 +1,14 @@
+{
+  "activation_bytes_per_req": 2400000,
+  "framework_bytes": 380000000,
+  "gpu_eff": 0.62,
+  "kind": "gpu",
+  "kv_util": 0.92,
+  "launch_overhead_us": 8.0,
+  "mem_bandwidth_gbps": 272.0,
+  "name": "rtx4060-8g",
+  "note": "RTX 4060 8GB (AD107) —— 本工作区的落地约束硬件。FP16 tensor core 稠密算力约 30 TFLOPS，GDDR6 272 GB/s。gpu_eff 0.62 是保守取值：真实小模型 decode 受 launch 与 KV 读取支配，很难吃满算力。⚠️ 这些数是**模型假设**，不是实测 —— 见 model.py 的模块文档。pcie_bandwidth_gbps=16.0 是主机↔设备链路（这块板通常是 PCIe 4.0 x8），与 mem_bandwidth_gbps（272 GB/s 显存带宽）**不是同一个量**：换出/换入走的是前者，用错了会把换出代价低估约 17 倍。",
+  "pcie_bandwidth_gbps": 16.0,
+  "peak_flops_tf": 30.0,
+  "vram_mb": 8188
+}

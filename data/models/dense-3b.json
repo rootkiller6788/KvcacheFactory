@@ -1,0 +1,14 @@
+{
+  "name": "dense-3b",
+  "arch": "dense",
+  "n_layers": 32,
+  "d_model": 3072,
+  "n_heads": 24,
+  "n_kv_heads": 8,
+  "head_dim": 128,
+  "ffn_mult": 2.75,
+  "vocab": 32000,
+  "weight_bits": 16,
+  "params_declared": 2565000000,
+  "note": "紧张场景：fp16 权重按**本 json 的结构解析式**算是约 6.8 GB，8G 卡上只剩约 0.9 GB 给 KV —— 约 440 页（16 token/页）。⚠️ `params_declared` 写的是模型卡上的 2.565B（≈5.1 GB），与解析式的 3.40B 差 32%：`count_params()` 的 FFN 用的是 `3·d_model·round(2.75·d_model)`，与真实模型卡的口径（是否 tie embedding、FFN 中间维度的取整方式）不同。本项目的 KV 预算用的是**解析式**（保守，偏小），差额在报告的口径表里报出。"
+}

@@ -1,0 +1,26 @@
+[project]
+name = "kvcachefactory"
+version = "1.0.0"
+description = "L7 KVCacheFactory —— KV Cache 作为动态内存管理系统的数字孪生（分页 / 前缀 / 共享 / 驱逐 / 换出 的消融矩阵）"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+kvcache = "kvcache.cli:main"
+
+[build-system]
+requires = []
+build-backend = ""
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+# 说明：
+# - `dependencies = []` 是刻意的（见 requirements.txt 的说明）。
+# - 不用 pytest：核对走 `kvcache.invariants`，它随 `main.py run` 一起跑，
+#   且每条用例都自带「必须能红」的自检。
+# - 不配 lint/format 工具：本工作区的约定是零第三方依赖，
+#   引入 ruff / black 会让「零依赖」这句话需要加限定条件。

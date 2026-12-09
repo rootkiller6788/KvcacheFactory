@@ -1,0 +1,14 @@
+{
+  "name": "dense-1b",
+  "arch": "dense",
+  "n_layers": 24,
+  "d_model": 2048,
+  "n_heads": 16,
+  "n_kv_heads": 8,
+  "head_dim": 128,
+  "ffn_mult": 2.75,
+  "vocab": 32000,
+  "weight_bits": 16,
+  "params_declared": 922000000,
+  "note": "GQA 2:1（16 个 Q 头共享 8 组 KV）。默认部署模型：权重约 1.84 GB，8G 卡上还剩约 6 GB 给 KV，留出了让调度策略真正起作用的余地。"
+}
