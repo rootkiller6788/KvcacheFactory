@@ -508,9 +508,19 @@ class MemorySystem:
         if not self.mech.prefix or not key:
             return
         pid = self.ptable.lookup(sid, index)
-        if pid is None or pid not in self.pages:
+        if pid is None:
             return
-        self.pages[pid].block_key = key
+        p = self.pages.get(pid)
+        if p is None:
+            return
+        #: ⚠️ 已经用**同一个键**索引过的页直接返回。命中块在
+        #: `try_admit` 里已经索引过一次，阶段 C 的「prompt 全部算完」
+        #: 还会再走一遍 —— `cache.key_of` 是一次 dict 查，`cache.add`
+        #: 则要做 setdefault + set.add + 反向表赋值。重复索引是幂等的，
+        #: 但一轮运行里它是百万次级别。
+        if self.cache.key_of(pid) == key:
+            return
+        p.block_key = key
         self.cache.add(key, pid)
 
     def peek(self, key: str, now_ms: float) -> bool:
