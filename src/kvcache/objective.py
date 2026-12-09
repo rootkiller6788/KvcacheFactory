@@ -108,6 +108,40 @@ def front(rows: Sequence[dict[str, Any]]) -> list[int]:
     return out
 
 
+def _ranges(rows: Sequence[dict[str, Any]],
+            weights: dict[str, float] | None
+            ) -> tuple[list[tuple[Axis, float, float, float]], float]:
+    """每根轴的 `(轴, lo, hi, 权重)` 与权重和 —— **对一批 rows 只算一次**。
+
+    ⚠️ 拆出来是性能原因：`rank` 要对每行算一次标量分，而原来的
+    `score` 每次都会把整批 `rows` 的 min/max 重扫一遍。n = 160 时
+    这还只是 25k 次比较，但「每行重算一遍区间」这个形状会随 n 放大。
+    算术顺序不变，所以分数逐位相同。
+    """
+    w = dict(DEFAULT_WEIGHTS if weights is None else weights)
+    out: list[tuple[Axis, float, float, float]] = []
+    wsum = 0.0
+    for ax in AXES:
+        vs = [value(r, ax) for r in rows]
+        lo, hi = min(vs), max(vs)
+        wi = w.get(ax.key, 1.0)
+        out.append((ax, lo, hi, wi))
+        wsum += wi
+    return out, wsum
+
+
+def _score_with(ranges: list[tuple[Axis, float, float, float]],
+                wsum: float, row: dict[str, Any]) -> float:
+    total = 0.0
+    for ax, lo, hi, wi in ranges:
+        v = value(row, ax)
+        n = 0.0 if hi == lo else (v - lo) / (hi - lo)
+        if ax.better == "min":
+            n = 1.0 - n
+        total += wi * n
+    return total / wsum if wsum else 0.0
+
+
 def score(row: dict[str, Any], rows: Sequence[dict[str, Any]],
           weights: dict[str, float] | None = None) -> float:
     """归一化到 `[0, 1]` 后加权求和（全部转成「越大越好」）。
@@ -115,25 +149,15 @@ def score(row: dict[str, Any], rows: Sequence[dict[str, Any]],
     ⚠️ 归一化用的是**这一批 `rows` 的极值**，所以同一个部署在不同批次里
     得分不同。这没关系 —— 它只用来给表排序，从不写进产物当判据。
     """
-    w = dict(DEFAULT_WEIGHTS if weights is None else weights)
-    total = 0.0
-    wsum = 0.0
-    for ax in AXES:
-        vs = [value(r, ax) for r in rows]
-        lo, hi = min(vs), max(vs)
-        v = value(row, ax)
-        n = 0.0 if hi == lo else (v - lo) / (hi - lo)
-        if ax.better == "min":
-            n = 1.0 - n
-        total += w.get(ax.key, 1.0) * n
-        wsum += w.get(ax.key, 1.0)
-    return total / wsum if wsum else 0.0
+    ranges, wsum = _ranges(rows, weights)
+    return _score_with(ranges, wsum, row)
 
 
 def rank(rows: Sequence[dict[str, Any]],
          weights: dict[str, float] | None = None) -> list[int]:
     """按标量分降序的下标表。平局按原顺序（确定性）。"""
-    keys = [score(r, rows, weights) for r in rows]
+    ranges, wsum = _ranges(rows, weights)
+    keys = [_score_with(ranges, wsum, r) for r in rows]
     return sorted(range(len(rows)), key=lambda i: (-keys[i], i))
 
 
