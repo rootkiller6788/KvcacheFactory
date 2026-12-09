@@ -316,13 +316,24 @@ class MemorySystem:
         return self.pages.get(pid)
 
     def _new_page(self, pid: int, key: str, step: int,
-                  offloaded_at_ms: float | None = None) -> S.KVPage:
+                  offloaded_at_ms: float | None = None,
+                  index: bool = True) -> S.KVPage:
+        """建一页。
+
+        ⚠️ `index=False` 用于**马上就要被 `acquire` 的分配路径**：那种页
+        在建立的下一条语句就会变成 `ref_count > 0`，此刻压进候选堆的条目
+        只会立刻作废（`heap_victim` 见到它会弹掉）。分配时少压一条，
+        堆就少一次「压进去又弹出来」——在 160 格 × 几万次分配上，
+        这是本模块最贵的一处常数。（该页 `release` 到 0 时会**重新**入堆，
+        所以「每一页可淘汰时堆里必有它的条目」这条性质不变。）
+        """
         p = S.KVPage(pid=pid, location=self.device_of(pid), block_key=key)
         p.born_step = int(step)
         p.last_access_step = int(step)
         p.offloaded_at_ms = offloaded_at_ms
         self.pages[pid] = p
-        self._push(p)
+        if index:
+            self._push(p)
         return p
 
     # ---- 牺牲品：惰性失效堆 ----
@@ -334,8 +345,18 @@ class MemorySystem:
         return (p.last_access_step, 0)
 
     def _push(self, p: S.KVPage) -> None:
-        """把一页压进候选堆。非 GPU 页与 `opt` 策略都不进堆。"""
-        if self._heap_policy not in HEAP_POLICIES or p.location != GPU:
+        """把一页压进候选堆。**只有真正可淘汰的页才进堆。**
+
+        ⚠️ `ref_count > 0` 的页**不压**。这是一种「只索引候选」的写法：
+        页被引用期间无论 `acquire` / `touch` 多少次，都不产生堆条目；
+        `release` 到 0 时压一条**当前状态**的条目。于是堆里基本只剩
+        有效候选，`heap_victim` 的惰性弹出从「常态」变成「兜底」。
+        曾经的写法每次 `acquire` / `touch` 都压一条，profile 里
+        `_push` 被调用 2000 万次、`heap_victim` 弹出 1500 万条作废条目 ——
+        绝大多数条目在压进去的同一刻就已经不是候选了。
+        """
+        if (p.ref_count > 0 or p.location != GPU
+                or self._heap_policy not in HEAP_POLICIES):
             return
         a, b = self._key_of(p)
         heapq.heappush(self._heap, (a, b, p.pid))
@@ -394,7 +415,10 @@ class MemorySystem:
         p.refs.add(int(sid))
         p.last_access_step = int(step)
         p.access_count += 1
-        self._push(p)
+        #: ⚠️ 这里**不压堆**：刚 acquire 的页 `ref_count > 0`，不是候选。
+        #: 它 `release` 到 0 时会被压入 —— 见 `_push`。
+        #: 堆里若还有它上一次空闲时的条目，`heap_victim` 会因键/引用计数
+        #: 对不上把它弹掉（那是兜底路径，不是常态）。
 
     def release(self, pid: int, sid: int) -> int:
         p = self.pages.get(pid)
@@ -421,7 +445,10 @@ class MemorySystem:
         if p is not None:
             p.last_access_step = int(step)
             p.access_count += 1
-            self._push(p)
+            #: 只有**当前空闲**的页需要刷新堆条目；被引用的页不是候选，
+            #: 它的条目（若有）会在 `heap_victim` 里被弹掉。
+            if p.ref_count == 0:
+                self._push(p)
 
     # ---- 内容表 ----
 
@@ -627,7 +654,7 @@ class MemorySystem:
         """
         pid = self.gpu.alloc_any()
         if pid is not None:
-            self._new_page(pid, key, step)
+            self._new_page(pid, key, step, index=False)
             return pid
         self.counters["alloc_failures"] += 1
         if not self._reclaim_enabled():
@@ -644,7 +671,7 @@ class MemorySystem:
                 return None
             pid = self.gpu.alloc_any()
             if pid is not None:
-                self._new_page(pid, key, step)
+                self._new_page(pid, key, step, index=False)
                 return pid
 
     def _reclaim_enabled(self) -> bool:
@@ -657,7 +684,8 @@ class MemorySystem:
         run = self.gpu.alloc_run(n)
         if run is not None:
             for pid in run:
-                self._new_page(pid, "", step)
+                # 这些页马上会被 `reserve_sequence` 全部 acquire ⇒ 不是候选。
+                self._new_page(pid, "", step, index=False)
             return run
         self.counters["alloc_failures"] += 1
         if not self._reclaim_enabled():
@@ -675,7 +703,7 @@ class MemorySystem:
             run = self.gpu.alloc_run(n)
             if run is not None:
                 for pid in run:
-                    self._new_page(pid, "", step)
+                    self._new_page(pid, "", step, index=False)
                 return run
 
     # ---- 序列级 ----
