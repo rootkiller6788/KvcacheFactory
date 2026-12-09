@@ -965,12 +965,15 @@ class MemorySystem:
                 problems.append(
                     f"页 {pid} 的 location={p.location} 与页号推出的设备不符")
         for arena in (self.gpu, self.cpu):
-            for pid in arena.pids:
+            for pid in arena.iter_pids():
                 if pid not in self.pages:
                     problems.append(f"{arena.device} 位图说 {pid} 在用，但没有页对象")
 
         # 3. ref_count 与 refs 独立记账必须一致
-        for pid, p in sorted(self.pages.items()):
+        #: ⚠️ 不排序：自检的**唯一**消费者是「问题列表是否为空」与
+        #: `len()`（`metrics._checks` / 报告）。排序只会让每一格多付
+        #: O(n log n)，而格数 × 页数是十几万次比较，换不来任何可读性。
+        for pid, p in self.pages.items():
             if p.ref_count != len(p.refs):
                 problems.append(
                     f"页 {pid}: ref_count={p.ref_count} != len(refs)={len(p.refs)}")
@@ -981,8 +984,8 @@ class MemorySystem:
         problems.extend(self.cache.audit())
 
         # 5. 内容表里的页必须存在，且内容键与页上的键一致
-        for key in self.cache.keys():
-            for pid in self.cache.pids_of(key):
+        for key, bucket in self.cache.key_items():
+            for pid in bucket:
                 p = self.pages.get(pid)
                 if p is None:
                     problems.append(f"内容表键 {key!r} 指向不存在的页 {pid}")
@@ -991,14 +994,14 @@ class MemorySystem:
                         f"页 {pid} 在内容表里键为 {key!r}，但页上写的是 {p.block_key!r}")
 
         # 6. 页表里的页必须存在
-        for sid, row in sorted(self.ptable.rows.items()):
-            for index, pid in sorted(row.items()):
+        for sid, row in self.ptable.rows.items():
+            for index, pid in row.items():
                 if pid not in self.pages:
                     problems.append(f"序列 {sid} 的块 {index} 指向不存在的页 {pid}")
                 elif int(sid) not in self.pages[pid].refs:
                     problems.append(
                         f"序列 {sid} 的块 {index} 挂着页 {pid}，但该页没有引用它")
-        for sid, run in sorted(self.ptable.runs.items()):
+        for sid, run in self.ptable.runs.items():
             for pid in run:
                 if pid not in self.pages:
                     problems.append(f"序列 {sid} 的连续预留里有不存在的页 {pid}")

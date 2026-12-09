@@ -86,6 +86,15 @@ class PrefixCache:
     def pids_of(self, key: str) -> set[int]:
         return set(self._by_key.get(key, ()))
 
+    def key_items(self):
+        """`块键 → 页号集合` 的**只读**视图（不复制）。
+
+        ⚠️ 给 `MemorySystem.audit` 用的：自检每一格跑一次，`keys()`
+        会复制整张表的键集合，再对每个键 `pids_of()` 再复制一次集合。
+        自检是**只读**的，不需要快照 —— 但调用方不许改返回值。
+        """
+        return self._by_key.items()
+
     def key_of(self, pid: int) -> str | None:
         return self._by_pid.get(pid)
 
