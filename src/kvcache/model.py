@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 
 from .config import resolve
@@ -81,6 +82,12 @@ class Derived:
     activation_bytes_per_req: float
 
 
+#: ⚠️ 缓存：一次 `run` 里 `simulate()` 会被调用 178 次，每次都读一遍
+#: 同一份 `data/*.json`。`HardwareSpec` / `ModelSpec` 都是 frozen
+#: dataclass（不可变），返回同一个实例是安全的；调用方也从不改它们。
+#: 代价是「改了 json 文件但进程没重启」会读到旧值 —— 对单次 `run` 无所谓，
+#: 对交互式调试需要重启（比每次多几百次文件 IO 更可接受）。
+@lru_cache(maxsize=None)
 def load_hardware(name: str, hardware_dir: str = "data/hardware") -> HardwareSpec:
     path = resolve(Path(hardware_dir) / f"{name}.json")
     if not path.exists():
@@ -98,6 +105,7 @@ def load_hardware(name: str, hardware_dir: str = "data/hardware") -> HardwareSpe
     )
 
 
+@lru_cache(maxsize=None)
 def load_model(name: str, models_dir: str = "data/models") -> ModelSpec:
     path = resolve(Path(models_dir) / f"{name}.json")
     if not path.exists():
