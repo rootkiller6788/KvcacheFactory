@@ -39,6 +39,7 @@
 
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -265,7 +266,11 @@ def simulate(cfg: dict[str, Any], wl: W.Workload, mech: S.Mechanisms,
     requests = wl.requests
     n_all = len(requests)
     next_idx = 0
-    queue: list[W.Request] = []
+    #: ⚠️ `deque` 而不是 `list`：抢占会把请求 `appendleft` 回队首，
+    #: 入场/空转会 `popleft`。`list.pop(0)` / `list.insert(0, ...)` 每次
+    #: 都要搬移整个列表 —— 一轮运行里这个队列被进出几十万次。
+    #: 队列顺序与 list 版本完全一致。
+    queue: deque[W.Request] = deque()
     running: list[RunningReq] = []
     rows: list[dict[str, Any]] = []
     reasons: dict[str, int] = {REJECT_WAIT: 0, REJECT_SIZE: 0,
@@ -335,7 +340,7 @@ def simulate(cfg: dict[str, Any], wl: W.Workload, mech: S.Mechanisms,
         if rq.req.seqs[0].n_preempted > max_preempt:
             reject(rq.req, REJECT_PREEMPT, now - rq.req.arrival_ms)
             return
-        queue.insert(0, rq.req)
+        queue.appendleft(rq.req)
 
     # ---- 入场 ----
     def try_admit(req: W.Request) -> tuple[bool, float, str]:
@@ -491,7 +496,7 @@ def simulate(cfg: dict[str, Any], wl: W.Workload, mech: S.Mechanisms,
             ok, mc, _why = try_admit(queue[0])
             move += mc
             if ok:
-                queue.pop(0)
+                queue.popleft()
                 continue
             v = pick_victim(None)
             if v is None:
@@ -657,10 +662,10 @@ def simulate(cfg: dict[str, Any], wl: W.Workload, mech: S.Mechanisms,
                 ok, mc, why = try_admit(queue[0])
                 now += mc
                 if ok:
-                    queue.pop(0)
+                    queue.popleft()
                     admitted_any = True
                     break
-                r = queue.pop(0)
+                r = queue.popleft()
                 reject(r, why or REJECT_INFEASIBLE, now - r.arrival_ms)
             if not admitted_any:
                 break
@@ -684,7 +689,8 @@ def simulate(cfg: dict[str, Any], wl: W.Workload, mech: S.Mechanisms,
                 reject(r, REJECT_WAIT, now - r.arrival_ms)
             else:
                 keep.append(r)
-        queue[:] = keep
+        queue.clear()
+        queue.extend(keep)
 
     # ---- 结局记账 ----
     n_done = sum(1 for r in rows if r["status"] == "completed")
