@@ -243,6 +243,18 @@ def simulate(cfg: dict[str, Any], wl: W.Workload, mech: S.Mechanisms,
     if future is not None:
         P.attach_future(ms, future)
 
+    #: ⚠️ 把这些方法**绑定一次**。`ms.ensure_slot` / `cost.of_moves` 这类
+    #: 属性访问每次都会新建一个 bound method —— 一轮完整运行里
+    #: `ensure_slot` 被调用几百万次，仅这一项就是可观的分配。
+    #: 绑定的是实例方法，坏的子类实现（`invariants` 里的 `_SloppyMS` 等）
+    #: 依然会被调到。
+    ensure_slot = ms.ensure_slot
+    release_sequence = ms.release_sequence
+    mark_computed = ms.mark_computed
+    peek = ms.peek
+    lookup = ms.ptable.lookup
+    of_moves = cost.of_moves
+
     conc = int(cfg["engine"]["concurrency"])
     max_wait = float(cfg["pressure"]["max_wait_ms"])
     max_preempt = int(sim["max_preemptions_per_seq"])
@@ -313,7 +325,7 @@ def simulate(cfg: dict[str, Any], wl: W.Workload, mech: S.Mechanisms,
         """收回一条请求的全部页，把它退回队列（或按上限拒绝）。"""
         nonlocal op
         for seq in rq.req.seqs:
-            ms.release_sequence(seq)
+            release_sequence(seq)
             seq.n_preempted += 1
         rq.requeued = True
         rq.stalled = False
@@ -335,10 +347,10 @@ def simulate(cfg: dict[str, Any], wl: W.Workload, mech: S.Mechanisms,
         for seq in req.seqs:
             o = ms.reserve_sequence(seq, need, op, now, sel)
             op += 1
-            move += cost.of_moves(o.moves)
+            move += of_moves(o.moves)
             if not o.ok:
                 for s2 in req.seqs:
-                    ms.release_sequence(s2)
+                    release_sequence(s2)
                 return False, move, REJECT_SIZE
         # 2) prompt 块
         #: ⚠️ 命中计数**先攒在局部变量里，成功入场才提交**。
@@ -352,8 +364,14 @@ def simulate(cfg: dict[str, Any], wl: W.Workload, mech: S.Mechanisms,
         n_private = 0
         n_copied = 0
         n_held = 0
-        seq_hits: list[tuple[int, int]] = []   # (seq 下标, 命中块数)
-        seq_copies: list[tuple[int, int]] = []
+        #: 按序列下标的命中 / 拷贝计数。直接按下标累加，省掉两层
+        #: 「先 append (si, n)、再二次汇总」的临时表 —— 这个函数在一轮
+        #: 完整运行里被调用十几万次，每次多几百个元组就是可观的分配。
+        seqs = req.seqs
+        n_seqs = len(seqs)
+        prompt_blocks = req.prompt_blocks
+        per_seq_hits = [0] * n_seqs
+        per_seq_copies = [0] * n_seqs
         #: ⚠️ **本次入场内部**的已知内容表（块键 → 页号）。
         #: 它让 beam 组的 k 条序列能共享同一段 prompt —— 真实引擎里这段
         #: prompt 只 prefill 一次。没有它，第 1 条 beam 入场时第 0 条的块
@@ -363,40 +381,46 @@ def simulate(cfg: dict[str, Any], wl: W.Workload, mech: S.Mechanisms,
         #: 作用域刻意限制在**这一次入场调用**内 —— 出了 `try_admit` 就没了，
         #: 所以不会让「还没算的块」被别的请求命中。
         known: dict[str, int] = {}
-        for si, seq in enumerate(req.seqs):
-            for i in range(seq.prompt_blocks):
-                key = seq.block_keys[i]
-                o = ms.ensure_slot(seq, i, key, op, now, sel, known)
+        for si, seq in enumerate(seqs):
+            #: 这几个量在块循环里不变；属性访问在十几万次入场里会被放大。
+            keys = seq.block_keys
+            n_blocks = seq.prompt_blocks
+            n_shared_blocks = seq.shared_blocks
+            group_key = seq.group_key
+            sid = seq.sid
+            for i in range(n_blocks):
+                key = keys[i]
+                o = ensure_slot(seq, i, key, op, now, sel, known)
                 op += 1
-                move += cost.of_moves(o.moves)
+                move += of_moves(o.moves)
                 if not o.ok:
-                    for s2 in req.seqs:
-                        ms.release_sequence(s2)
+                    for s2 in seqs:
+                        release_sequence(s2)
                     return False, move, o.reason
-                pid = ms.ptable.lookup(seq.sid, i)
+                pid = lookup(sid, i)
                 if pid is not None:
                     known.setdefault(key, pid)
                 if o.source in HIT_SOURCES:
                     hit_blocks += 1
-                    seq_hits.append((si, 1))
+                    per_seq_hits[si] += 1
                     # ⚠️ 命中按**种类**分开记，否则 `shared_hit_rate` 的
                     #    分子与分母不是一个口径（分母只数**共享**块）。
-                    if i < seq.shared_blocks and seq.group_key:
+                    if i < n_shared_blocks and group_key:
                         n_shared += 1
                     else:
                         n_private += 1
                     if o.source == "copied":
                         n_copied += 1
-                        seq_copies.append((si, 1))
+                        per_seq_copies[si] += 1
                     # 命中的块内容**已经存在** ⇒ 现在就可以进内容表
-                    ms.mark_computed(seq.sid, i, key)
+                    mark_computed(sid, i, key)
                 elif o.source == HELD_SOURCE:
                     n_held += 1
 
         # ---- 提交（只有走到这里才是一次**成功**的入场）----
         #: 这次入场是「首次」还是「被抢占后重新入场」。
         #: 重新入场的每一次机会都已经被上一条序列试过了 ⇒ 命中率天然更高。
-        is_re = req.seqs[0].n_preempted > 0
+        is_re = seqs[0].n_preempted > 0
         totals["hit_blocks"] += float(hit_blocks)
         totals["hit_shared_blocks"] += float(n_shared)
         totals["hit_shared_blocks_re" if is_re
@@ -404,10 +428,9 @@ def simulate(cfg: dict[str, Any], wl: W.Workload, mech: S.Mechanisms,
         totals["hit_private_blocks"] += float(n_private)
         totals["copied_blocks"] += float(n_copied)
         totals["held_blocks"] += float(n_held)
-        for si, n in seq_hits:
-            req.seqs[si].n_hit_blocks += n
-        for si, n in seq_copies:
-            req.seqs[si].n_copied_blocks += n
+        for si, seq in enumerate(seqs):
+            seq.n_hit_blocks += per_seq_hits[si]
+            seq.n_copied_blocks += per_seq_copies[si]
         #: ⚠️ **按序列**记 prefill 的账，不按请求。
         #:
         #: 原来写的是 `reused = min(prompt_tokens, hit_blocks * pt)`，
@@ -423,26 +446,24 @@ def simulate(cfg: dict[str, Any], wl: W.Workload, mech: S.Mechanisms,
         #: 口径：`reused_i = min(prompt_tokens_i, hits_i × page_tokens)`，
         #: `computed_i = prompt_tokens_i − reused_i`，再对**所有 beam** 求和。
         #: 于是 `prefill_reuse_frac` 的分母是「被入场请求的全部 prompt token」。
-        per_seq_hits = [0] * len(req.seqs)
-        for si, n in seq_hits:
-            per_seq_hits[si] += n
         reused = 0
         computed = 0
-        for si, seq in enumerate(req.seqs):
+        for si, seq in enumerate(seqs):
             r = min(seq.prompt_tokens, per_seq_hits[si] * pt)
             reused += r
             computed += seq.prompt_tokens - r
         # 3) 捞回已经解出来的 output 块（被抢占过的请求才有）
-        prev_decoded = req.seqs[0].decoded_tokens
+        prev_decoded = seqs[0].decoded_tokens
         recovered = 0
         if prev_decoded > 0:
-            base = req.seqs[0].prompt_blocks
+            base = seqs[0].prompt_blocks
+            prev_keys = seqs[0].block_keys
             for b in range(S.blocks(prev_decoded, pt)):
-                if not ms.peek(req.seqs[0].block_keys[base + b], now):
+                if not peek(prev_keys[base + b], now):
                     break
                 recovered += pt
         decoded = min(prev_decoded, recovered)
-        for seq in req.seqs:
+        for seq in seqs:
             seq.computed_tokens = 0
             seq.decoded_tokens = decoded
         running.append(RunningReq(
@@ -453,9 +474,8 @@ def simulate(cfg: dict[str, Any], wl: W.Workload, mech: S.Mechanisms,
         totals["admission_ms"] += cost.admission_ms
         # 入场记账：分母（这条请求本来要多少块、多少块是「可复用的」）
         totals["admitted_blocks"] += float(req.total_blocks)
-        totals["admitted_prompt_blocks"] += float(
-            req.prompt_blocks * req.beam_width)
-        elig = float(req.shared_blocks * req.beam_width)
+        totals["admitted_prompt_blocks"] += float(prompt_blocks * n_seqs)
+        elig = float(req.shared_blocks * n_seqs)
         totals["eligible_shared_blocks"] += elig
         totals["eligible_shared_blocks_re" if is_re
                else "eligible_shared_blocks_first"] += elig
@@ -488,9 +508,9 @@ def simulate(cfg: dict[str, Any], wl: W.Workload, mech: S.Mechanisms,
             failed = False
             for seq in rq.req.seqs:
                 key = seq.block_keys[bidx]
-                o = ms.ensure_slot(seq, bidx, key, op, now, sel)
+                o = ensure_slot(seq, bidx, key, op, now, sel)
                 op += 1
-                move += cost.of_moves(o.moves)
+                move += of_moves(o.moves)
                 if not o.ok:
                     failed = True
                     break
@@ -509,7 +529,7 @@ def simulate(cfg: dict[str, Any], wl: W.Workload, mech: S.Mechanisms,
                         totals["copied_blocks"] += 1.0
                 elif o.source == HELD_SOURCE:
                     totals["held_blocks"] += 1.0
-                ms.mark_computed(seq.sid, bidx, key)
+                mark_computed(seq.sid, bidx, key)
             if not failed:
                 return True, move
             v = pick_victim(rq)
@@ -552,8 +572,9 @@ def simulate(cfg: dict[str, Any], wl: W.Workload, mech: S.Mechanisms,
                 # （见 `try_admit` 的记账口径），所以这里不再乘 `beam_width`。
                 totals["prefill_tokens_computed"] += rq.prefill_remaining
                 for seq in rq.req.seqs:
+                    keys = seq.block_keys
                     for i in range(seq.prompt_blocks):
-                        ms.mark_computed(seq.sid, i, seq.block_keys[i])
+                        mark_computed(seq.sid, i, keys[i])
                 rq.prefill_remaining = 0
                 if rq.ttft_ms is None:
                     rq.ttft_ms = now
@@ -568,7 +589,7 @@ def simulate(cfg: dict[str, Any], wl: W.Workload, mech: S.Mechanisms,
 
     def finish(rq: RunningReq) -> None:
         for seq in rq.req.seqs:
-            ms.release_sequence(seq)
+            release_sequence(seq)
             seq.finished_at_ms = now
         rows.append({
             "rid": rq.req.rid, "cls": rq.req.cls,
