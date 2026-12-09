@@ -382,7 +382,30 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
+def _tolerate_console_encoding() -> None:
+    """控制台编码装不下的字符降级成 `?`，而不是让整个命令崩掉。
+
+    ⚠️ 为什么需要这一行：Windows 的控制台 / 管道默认是 GBK。CLI 的
+    表头里有 `−`（U+2212 负号）、`⚠`、`⇒` 这类 GBK 没有的字符，
+    `print` 会抛 `UnicodeEncodeError` 并返回 1 —— 而 `loo` / `aio` /
+    `attribute` / `policy` / `expectations` 只是**打印机**，返回非 0
+    是「命令坏了」。对抗用例 `readonly_subcommands_do_not_touch_out`
+    因此一直是红的（在 UTF-8 平台上不会暴露）。
+
+    ⚠️ 刻意**保留原编码**、只改错误处理：中文本身在 GBK 下是正常的，
+    把编码强制成 UTF-8 会让父进程（用 locale 解码 `--help` 的对抗用例）
+    读到的标记变成乱码。要的是「不崩」，不是「换一套编码」。
+    """
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(errors="replace")  # type: ignore[union-attr]
+        except (AttributeError, ValueError):
+            #: 被替换成 StringIO 等不支持 reconfigure 的流时跳过。
+            pass
+
+
 def main(argv: list[str] | None = None) -> int:
+    _tolerate_console_encoding()
     parser = build_parser()
     args = parser.parse_args(argv)
     if not args.cmd:
