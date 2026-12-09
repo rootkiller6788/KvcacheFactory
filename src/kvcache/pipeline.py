@@ -149,6 +149,9 @@ def _lineage(cfg: dict[str, Any], wl: WL.Workload,
              extra: dict[str, Any] | None = None) -> dict[str, Any]:
     """来源记录：这次产物是**怎么来的**。"""
     code = _code_fingerprint()
+    #: ⚠️ `scan_imports()` 会读并 `ast.parse` 全部源码文件 —— 调两次
+    #: 等于把这件事做两遍。两个读数来自同一次扫描。
+    imports = scan_imports()
     return {
         "code": code,
         "config_fingerprint": emit.fingerprint(cfg, n=16),
@@ -163,8 +166,8 @@ def _lineage(cfg: dict[str, Any], wl: WL.Workload,
             "executable": Path(sys.executable).name,
             #: ⚠️ 这一对键是 `requirements.txt` 里那句话的**可核对形式**。
             #: 没有它，「零第三方依赖」只是一句愿望。
-            "third_party_deps": scan_imports()["third_party_deps"],
-            "n_imported_modules": len(scan_imports()["imported_modules"]),
+            "third_party_deps": imports["third_party_deps"],
+            "n_imported_modules": len(imports["imported_modules"]),
         },
         "elapsed_s": round(float(elapsed_s), 2),
         #: ⚠️ `elapsed_s` 只到**这里**为止。血缘必须在报告之前落盘
